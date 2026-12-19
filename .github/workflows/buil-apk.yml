@@ -1,0 +1,561 @@
+name: Build SouthFlix APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Create Android project
+        run: |
+          mkdir -p app/src/main/java/com/southflix/app
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = "SouthFlix"
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3'
+          }
+
+          android {
+              namespace 'com.southflix.app'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId "com.southflix.app"
+                  minSdk 29
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET"/>
+
+              <application
+                  android:label="SouthFlix"
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:usesCleartextTraffic="false">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+              </application>
+
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/southflix/app/MainActivity.java <<'EOF'
+          package com.southflix.app;
+
+          import android.app.*;
+          import android.os.*;
+          import android.view.*;
+          import android.widget.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.net.Uri;
+          import android.text.*;
+          import org.json.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+
+              LinearLayout root, movieList;
+              EditText search;
+              ArrayList<String[]> movies = new ArrayList<>();
+
+              String category = "All";
+
+              String[] languages = {
+                  "All", "Tamil", "Telugu",
+                  "Malayalam", "Kannada", "Hindi Dubbed"
+              };
+
+              int red = Color.parseColor("#E50914");
+              int dark = Color.parseColor("#101014");
+
+              int dp(int n) {
+                  return (int)(n * getResources()
+                      .getDisplayMetrics().density);
+              }
+
+              GradientDrawable box(String color) {
+                  GradientDrawable d = new GradientDrawable();
+                  d.setColor(Color.parseColor(color));
+                  d.setCornerRadius(dp(14));
+                  return d;
+              }
+
+              TextView text(String title, int size, int color) {
+                  TextView t = new TextView(this);
+                  t.setText(title);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setPadding(dp(10), dp(10), dp(10), dp(10));
+                  return t;
+              }
+
+              Button button(String title) {
+                  Button b = new Button(this);
+                  b.setText(title);
+                  b.setTextColor(Color.WHITE);
+                  b.setAllCaps(false);
+                  b.setBackground(box("#DC1125"));
+                  b.setPadding(dp(14), dp(8), dp(14), dp(8));
+                  return b;
+              }
+
+              LinearLayout column() {
+                  LinearLayout l = new LinearLayout(this);
+                  l.setOrientation(LinearLayout.VERTICAL);
+                  return l;
+              }
+
+              void gap(LinearLayout parent, int height) {
+                  View v = new View(this);
+                  parent.addView(v, new LinearLayout.LayoutParams(
+                      -1, dp(height)));
+              }
+
+              @Override
+              public void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  getWindow().setStatusBarColor(dark);
+                  getWindow().setNavigationBarColor(dark);
+
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setBackgroundColor(dark);
+
+                  root = column();
+                  root.setPadding(dp(14), dp(18), dp(14), dp(20));
+                  scroll.addView(root);
+                  setContentView(scroll);
+
+                  TextView logo = text("SOUTHFLIX", 32, red);
+                  logo.setTypeface(Typeface.DEFAULT_BOLD);
+                  root.addView(logo);
+
+                  root.addView(text(
+                      "Your cinema. Your language.",
+                      15, Color.LTGRAY));
+
+                  search = new EditText(this);
+                  search.setHint("Search movies...");
+                  search.setHintTextColor(Color.GRAY);
+                  search.setTextColor(Color.WHITE);
+                  search.setSingleLine(true);
+                  search.setBackground(box("#24242C"));
+                  search.setPadding(dp(16), dp(14), dp(16), dp(14));
+                  root.addView(search);
+
+                  gap(root, 16);
+
+                  loadMovies();
+
+                  LinearLayout banner = column();
+
+                  GradientDrawable gradient = new GradientDrawable(
+                      GradientDrawable.Orientation.TL_BR,
+                      new int[]{
+                          Color.parseColor("#99001D"),
+                          Color.parseColor("#25091A")
+                      });
+
+                  gradient.setCornerRadius(dp(20));
+                  banner.setBackground(gradient);
+
+                  banner.setPadding(
+                      dp(16), dp(25), dp(16), dp(25));
+
+                  banner.addView(text(
+                      "★ FEATURED MOVIE", 14, Color.WHITE));
+
+                  String[] featured = movies.get(0);
+
+                  TextView title = text(
+                      featured[0], 28, Color.WHITE);
+
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  banner.addView(title);
+                  banner.addView(text(
+                      featured[1] + " • Sample film",
+                      15, Color.LTGRAY));
+
+                  Button watch = button("▶ Watch Now");
+                  watch.setOnClickListener(v -> play(featured[2]));
+                  banner.addView(watch);
+
+                  root.addView(banner);
+
+                  gap(root, 18);
+
+                  root.addView(text(
+                      "Browse by language", 21, Color.WHITE));
+
+                  HorizontalScrollView categories =
+                      new HorizontalScrollView(this);
+
+                  LinearLayout row = new LinearLayout(this);
+                  categories.addView(row);
+
+                  for (String lang : languages) {
+                      Button b = button(lang);
+
+                      b.setOnClickListener(v -> {
+                          category = lang;
+                          showMovies();
+                      });
+
+                      LinearLayout.LayoutParams params =
+                          new LinearLayout.LayoutParams(-2, -2);
+
+                      params.setMargins(0, 0, dp(8), 0);
+                      row.addView(b, params);
+                  }
+
+                  root.addView(categories);
+
+                  gap(root, 14);
+
+                  Button add = button("+ Add Movie");
+                  add.setOnClickListener(v -> addMovie());
+                  root.addView(add);
+
+                  gap(root, 14);
+
+                  movieList = column();
+                  root.addView(movieList);
+
+                  search.addTextChangedListener(new TextWatcher() {
+                      public void beforeTextChanged(
+                          CharSequence s, int a, int b, int c) {}
+
+                      public void onTextChanged(
+                          CharSequence s, int a, int b, int c) {
+                          showMovies();
+                      }
+
+                      public void afterTextChanged(Editable e) {}
+                  });
+
+                  showMovies();
+              }
+
+              void loadMovies() {
+                  movies.add(new String[]{
+                      "Big Buck Bunny",
+                      "Animation",
+                      "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
+                  });
+
+                  try {
+                      String saved = getSharedPreferences(
+                          "movies", 0).getString("list", "[]");
+
+                      JSONArray items = new JSONArray(saved);
+
+                      for (int i = 0; i < items.length(); i++) {
+                          JSONArray m = items.getJSONArray(i);
+
+                          movies.add(new String[]{
+                              m.getString(0),
+                              m.getString(1),
+                              m.getString(2)
+                          });
+                      }
+                  } catch (Exception ignored) {}
+              }
+
+              void showMovies() {
+                  movieList.removeAllViews();
+
+                  movieList.addView(text(
+                      "Movies • " + category, 22, Color.WHITE));
+
+                  String query = search.getText()
+                      .toString().toLowerCase(Locale.ROOT);
+
+                  int count = 0;
+
+                  for (String[] m : movies) {
+                      if (!category.equals("All")
+                          && !category.equals(m[1])) continue;
+
+                      if (!m[0].toLowerCase(Locale.ROOT)
+                          .contains(query)) continue;
+
+                      count++;
+
+                      LinearLayout card = column();
+
+                      card.setBackground(box("#202029"));
+                      card.setPadding(
+                          dp(12), dp(12), dp(12), dp(12));
+
+                      TextView name = text(
+                          m[0], 22, Color.WHITE);
+
+                      name.setTypeface(Typeface.DEFAULT_BOLD);
+                      card.addView(name);
+
+                      card.addView(text(
+                          m[1] + " • MP4", 15, Color.LTGRAY));
+
+                      LinearLayout actions =
+                          new LinearLayout(this);
+
+                      Button playButton = button("▶ Play");
+
+                      playButton.setOnClickListener(
+                          v -> play(m[2]));
+
+                      actions.addView(playButton,
+                          new LinearLayout.LayoutParams(
+                              0, dp(50), 1));
+
+                      Button download = button("↓ Download");
+
+                      download.setBackground(box("#393943"));
+
+                      download.setOnClickListener(
+                          v -> downloadMovie(m[0], m[2]));
+
+                      LinearLayout.LayoutParams params =
+                          new LinearLayout.LayoutParams(
+                              0, dp(50), 1);
+
+                      params.setMargins(dp(8), 0, 0, 0);
+                      actions.addView(download, params);
+
+                      card.addView(actions);
+                      movieList.addView(card);
+
+                      gap(movieList, 12);
+                  }
+
+                  if (count == 0) {
+                      movieList.addView(text(
+                          "No movies found. Add a movie to begin.",
+                          16, Color.LTGRAY));
+                  }
+
+                  movieList.addView(text(
+                      "Sample: Big Buck Bunny © Blender Foundation"
+                      + " | CC BY 3.0\nhttps://www.bigbuckbunny.org",
+                      12, Color.GRAY));
+              }
+
+              void play(String url) {
+                  Dialog dialog = new Dialog(
+                      this,
+                      android.R.style.Theme_Material_NoActionBar_Fullscreen);
+
+                  LinearLayout screen = column();
+                  screen.setBackgroundColor(Color.BLACK);
+
+                  Button back = button("← Back");
+                  back.setOnClickListener(v -> dialog.dismiss());
+                  screen.addView(back);
+
+                  VideoView video = new VideoView(this);
+
+                  screen.addView(video,
+                      new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  dialog.setContentView(screen);
+                  dialog.setOnDismissListener(
+                      d -> video.stopPlayback());
+
+                  dialog.show();
+
+                  MediaController controller =
+                      new MediaController(this);
+
+                  controller.setAnchorView(video);
+                  video.setMediaController(controller);
+
+                  video.setOnErrorListener((mp, what, extra) -> {
+                      message("Cannot play this video. Check the link.");
+                      dialog.dismiss();
+                      return true;
+                  });
+
+                  video.setVideoURI(Uri.parse(url));
+                  video.start();
+              }
+
+              void downloadMovie(String title, String url) {
+                  try {
+                      DownloadManager manager =
+                          (DownloadManager)getSystemService(
+                              DOWNLOAD_SERVICE);
+
+                      DownloadManager.Request request =
+                          new DownloadManager.Request(Uri.parse(url));
+
+                      request.setTitle(title);
+
+                      request.setNotificationVisibility(
+                          DownloadManager.Request
+                          .VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+
+                      String file = title.replaceAll(
+                          "[^a-zA-Z0-9_-]", "_");
+
+                      request.setDestinationInExternalPublicDir(
+                          Environment.DIRECTORY_DOWNLOADS,
+                          file + "_" + System.currentTimeMillis()
+                          + ".mp4");
+
+                      manager.enqueue(request);
+
+                      message("Download started. Check Downloads.");
+                  } catch (Exception e) {
+                      message("Unable to start download.");
+                  }
+              }
+
+              void addMovie() {
+                  LinearLayout form = column();
+                  form.setPadding(dp(20), dp(10), dp(20), dp(10));
+
+                  EditText name = new EditText(this);
+                  name.setHint("Movie name");
+
+                  EditText url = new EditText(this);
+                  url.setHint("Direct HTTPS MP4 URL");
+
+                  Spinner language = new Spinner(this);
+
+                  String[] choices = {
+                      "Tamil", "Telugu", "Malayalam",
+                      "Kannada", "Hindi Dubbed"
+                  };
+
+                  language.setAdapter(new ArrayAdapter<String>(
+                      this,
+                      android.R.layout.simple_spinner_dropdown_item,
+                      choices));
+
+                  form.addView(name);
+                  form.addView(language);
+                  form.addView(url);
+
+                  new AlertDialog.Builder(this)
+                      .setTitle("Add your movie")
+                      .setView(form)
+                      .setNegativeButton("Cancel", null)
+                      .setPositiveButton("Save", (d, w) -> {
+
+                          String title = name.getText()
+                              .toString().trim();
+
+                          String link = url.getText()
+                              .toString().trim();
+
+                          if (title.isEmpty()
+                              || !link.startsWith("https://")
+                              || Uri.parse(link).getHost() == null) {
+
+                              message("Enter a name and valid HTTPS URL.");
+                              return;
+                          }
+
+                          String lang = language.getSelectedItem()
+                              .toString();
+
+                          movies.add(new String[]{title, lang, link});
+
+                          JSONArray saved = new JSONArray();
+
+                          for (int i = 1; i < movies.size(); i++) {
+                              String[] m = movies.get(i);
+
+                              saved.put(new JSONArray()
+                                  .put(m[0])
+                                  .put(m[1])
+                                  .put(m[2]));
+                          }
+
+                          getSharedPreferences("movies", 0)
+                              .edit()
+                              .putString("list", saved.toString())
+                              .apply();
+
+                          category = "All";
+                          search.setText("");
+                          showMovies();
+                          message("Movie added successfully.");
+
+                      }).show();
+              }
+
+              void message(String s) {
+                  Toast.makeText(
+                      this, s, Toast.LENGTH_LONG).show();
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk SouthFlix.apk
+
+      - name: Downloadable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SouthFlix-APK
+          path: SouthFlix.apk
